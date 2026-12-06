@@ -1,0 +1,11 @@
+# build output
+out/
+hosttest/cls/
+*.apk
+*.dex
+# signing key (debug only, never publish)
+*.keystore
+# recordings and derived data
+*.pcm
+*.wav
+*.csv

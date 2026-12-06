@@ -1,0 +1,151 @@
+<title>Crib Sonar</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: status strip, then the waveform as the hero, then rate history and distance side by side. Night-nursery palette. */
+:root{
+  --bg:#f3f5f8; --surface:#ffffff; --ink:#18202b; --muted:#5b6778; --rule:#dbe1ea;
+  --accent:#0f766e; --accent-soft:#ccebe7; --breath:#c2410c; --bar:#a9b4c3;
+  --ok:#15803d; --warn:#b45309; --bad:#b91c1c;
+  --f-display:"Space Grotesk",system-ui,sans-serif; --f-body:"IBM Plex Sans",system-ui,sans-serif; --f-data:"IBM Plex Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0d131c; --surface:#141c27; --ink:#e4e9f0; --muted:#94a1b3; --rule:#253142;
+  --accent:#5eead4; --accent-soft:#16352f; --breath:#fb923c; --bar:#3b4a5e;
+  --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0d131c; --surface:#141c27; --ink:#e4e9f0; --muted:#94a1b3; --rule:#253142;
+  --accent:#5eead4; --accent-soft:#16352f; --breath:#fb923c; --bar:#3b4a5e;
+  --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--f-body)}
+.wrap{max-width:1080px;margin:0 auto;padding-block:20px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:14px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 16px}
+h1{font:600 26px/1.1 var(--f-display);margin:0;letter-spacing:-.01em;text-wrap:balance}
+.disc{color:var(--muted);font-size:13px;max-width:62ch;margin:4px 0 0}
+.pill{display:inline-flex;align-items:center;gap:8px;font:500 13px var(--f-data);padding:5px 10px;border-radius:999px;border:1px solid var(--rule);background:var(--surface);white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.pill.live .dot{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 25%,transparent)}
+.pill.stale .dot{background:var(--warn)}
+.pill.done .dot{background:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.stat{background:var(--surface);padding:12px 14px;min-width:0}
+.lab{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.val{font:500 28px/1.15 var(--f-data);font-variant-numeric:tabular-nums;margin-top:2px}
+.val small{font:400 13px var(--f-body);color:var(--muted)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.panel{background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:14px;min-width:0}
+.panel h2{font:600 14px var(--f-display);margin:0 0 8px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.panel h2 span{font:400 12px var(--f-data);color:var(--muted)}
+canvas{width:100%;display:block}
+.two{display:grid;grid-template-columns:3fr 2fr;gap:14px}
+@media (max-width:760px){.two{grid-template-columns:1fr}}
+.empty{color:var(--muted);padding:28px 4px;text-align:center}
+.foot{color:var(--muted);font-size:12px;line-height:1.5}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.sw{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Crib Sonar</h1>
+      <p class="disc">Experimental breathing measurement from a phone's ultrasound echoes. Not a medical device and not a safety alarm — it has not been validated against a reference.</p>
+    </div>
+    <div id="pill" class="pill"><span class="dot"></span><span id="pilltxt">Connecting…</span></div>
+  </header>
+
+  <section class="stats" aria-label="Current readings">
+    <div class="stat"><div class="lab">Rate · breath to breath</div><div class="val" id="rateB">–</div></div>
+    <div class="stat"><div class="lab">Rate · 30 s rhythm</div><div class="val" id="rateS">–</div></div>
+    <div class="stat"><div class="lab">Last breath seen</div><div class="val" id="last">–</div></div>
+    <div class="stat"><div class="lab">Distance to chest</div><div class="val" id="range">–</div></div>
+    <div class="stat"><div class="lab">Recording time</div><div class="val" id="runt">–</div></div>
+  </section>
+
+  <section class="panel">
+    <h2>Chest movement, last 30 seconds <span id="wmeta"></span></h2>
+    <canvas id="wave" height="230" aria-label="Chest movement waveform with detected breaths"></canvas>
+    <div class="legend"><span><i class="sw" style="background:var(--accent)"></i>movement (mm)</span><span><i class="sw" style="background:var(--breath);height:8px;width:8px;border-radius:50%"></i>detected breath</span></div>
+    <div id="waveEmpty" class="empty" hidden>Waiting for the first snapshot from the recording session.</div>
+  </section>
+
+  <div class="two">
+    <section class="panel">
+      <h2>Breathing rate over the recording <span>breaths / min</span></h2>
+      <canvas id="hist" height="190"></canvas>
+      <div class="legend"><span><i class="sw" style="background:var(--accent)"></i>breath to breath</span><span><i class="sw" style="background:var(--muted)"></i>30 s rhythm</span></div>
+    </section>
+    <section class="panel">
+      <h2>Breathing signal by distance <span>dB</span></h2>
+      <canvas id="prof" height="190"></canvas>
+      <div class="legend"><span><i class="sw" style="background:var(--accent)"></i>distance in use</span></div>
+    </section>
+  </div>
+
+  <p class="foot" id="foot">Snapshots are pushed from the recording laptop every 20–30 seconds while a session is running. Normal infant breathing at rest is roughly 30–60 breaths per minute.</p>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const tok=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let doc=null;
+
+function setVal(id,num,unit,cls){const el=$(id);el.className='val'+(cls?' '+cls:'');el.textContent='';
+  el.append(document.createTextNode(num));if(unit){const s=document.createElement('small');s.textContent=' '+unit;el.append(s);}}
+function fit(c){const r=window.devicePixelRatio||1,w=c.clientWidth,h=+c.getAttribute('height');if(c.width!==Math.round(w*r)){c.width=Math.round(w*r);c.height=Math.round(h*r);}
+  const x=c.getContext('2d');x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,w,h);x.font='11px "IBM Plex Mono",monospace';return [x,w,h];}
+
+function drawWave(d){const c=$('wave');const [x,w,h]=fit(c);const v=d.wave||[];if(!v.length)return;
+  const L=44,B=22,T=8;const t0=d.win_t0,dt=1/d.fs,t1=t0+(v.length-1)*dt;let m=0;v.forEach(z=>m=Math.max(m,Math.abs(z)));m=m||1;
+  const X=t=>L+(t-t0)/(t1-t0)*(w-L-8),Y=z=>T+(h-T-B)/2-z/m*((h-T-B)/2);
+  x.strokeStyle=tok('--rule');x.lineWidth=1;x.beginPath();x.moveTo(L,Y(0));x.lineTo(w-8,Y(0));x.stroke();
+  x.fillStyle=tok('--muted');x.textAlign='center';for(let t=Math.ceil(t0/5)*5;t<=t1;t+=5){x.fillText(Math.floor(t/60)+':'+String(Math.round(t%60)).padStart(2,'0'),X(t),h-6);}
+  x.textAlign='right';x.fillText('+'+m.toFixed(2),L-6,T+10);x.fillText('−'+m.toFixed(2),L-6,h-B-2);
+  const g=x.createLinearGradient(0,T,0,h-B);g.addColorStop(0,tok('--accent-soft'));g.addColorStop(1,'transparent');
+  x.beginPath();v.forEach((z,i)=>{const px=X(t0+i*dt),py=Y(z);i?x.lineTo(px,py):x.moveTo(px,py);});
+  x.strokeStyle=tok('--accent');x.lineWidth=2;x.stroke();
+  x.fillStyle=tok('--breath');(d.breaths||[]).forEach(b=>{const i=Math.round((b-t0)/dt);if(i<0||i>=v.length)return;x.beginPath();x.arc(X(b),Y(v[i]),4.5,0,7);x.fill();});
+}
+function drawHist(d){const c=$('hist');const [x,w,h]=fit(c);const H=d.history||[];const L=30,B=22,T=8;
+  const lo=0,hi=80;const tA=H.length?H[0][0]:0,tB=H.length?H[H.length-1][0]:1;
+  const X=t=>L+(t-tA)/Math.max(1,tB-tA)*(w-L-8),Y=r=>T+(h-T-B)*(1-(r-lo)/(hi-lo));
+  x.fillStyle=tok('--accent-soft');x.globalAlpha=.55;x.fillRect(L,Y(60),w-L-8,Y(30)-Y(60));x.globalAlpha=1;
+  x.textAlign='right';[0,20,40,60,80].forEach(r=>{x.fillStyle=tok('--muted');x.fillText(r,L-6,Y(r)+4);x.strokeStyle=tok('--rule');x.beginPath();x.moveTo(L,Y(r));x.lineTo(w-8,Y(r));x.stroke();});
+  x.textAlign='center';if(H.length>1){for(let k=0;k<=4;k++){const t=tA+(tB-tA)*k/4;x.fillText(Math.floor(t/60)+':'+String(Math.round(t%60)).padStart(2,'0'),X(t),h-6);}}
+  [[2,'--muted',1.5],[1,'--accent',2]].forEach(([k,col,lw])=>{x.strokeStyle=tok(col);x.lineWidth=lw;x.beginPath();let on=false;
+    H.forEach(p=>{const r=p[k];if(r==null){on=false;return;}const px=X(p[0]),py=Y(Math.min(hi,r));on?x.lineTo(px,py):x.moveTo(px,py);on=true;});x.stroke();});
+  if(H.length){const p=H[H.length-1];if(p[1]!=null){x.fillStyle=tok('--accent');x.beginPath();x.arc(X(p[0]),Y(Math.min(hi,p[1])),4,0,7);x.fill();}}
+}
+function drawProf(d){const c=$('prof');const [x,w,h]=fit(c);const p=(d.profile||[]).filter(q=>q[0]<=120);if(!p.length)return;const L=8,B=22,T=8;
+  const lo=Math.min(...p.map(q=>q[1])),hi=Math.max(...p.map(q=>q[1]));const bw=(w-L-8)/p.length;
+  p.forEach((q,i)=>{const hh=Math.max(1,(q[1]-lo)/Math.max(1,hi-lo)*(h-T-B));const sel=d.range_cm>=q[0]&&d.range_cm<q[0]+5;
+    x.fillStyle=tok(sel?'--accent':'--bar');x.fillRect(L+i*bw+1,h-B-hh,Math.max(1,bw-2),hh);});
+  x.fillStyle=tok('--muted');x.textAlign='center';for(let cm=0;cm<=120;cm+=30){x.fillText(cm+' cm',L+cm/5*bw,h-6);}
+}
+function render(){const d=doc;
+  if(!d||!d.wave){$('waveEmpty').hidden=false;$('wave').hidden=true;return;}
+  $('waveEmpty').hidden=true;$('wave').hidden=false;
+  const age=(Date.now()-(d.computed_at||0))/1000;const pill=$('pill');
+  if(d.status==='finished'){pill.className='pill done';$('pilltxt').textContent='Recording finished';}
+  else if(age<75){pill.className='pill live';$('pilltxt').textContent='Live · updated '+Math.max(0,Math.round(age))+' s ago';}
+  else{pill.className='pill stale';$('pilltxt').textContent='No update for '+Math.round(age/60)+' min';}
+  setVal('rateB',d.rate_breaths==null?'–':Math.round(d.rate_breaths),'/min');
+  setVal('rateS',Math.round(d.rate_spectral),'/min');
+  const la=d.last_breath_ago;setVal('last',la.toFixed(1),'s before snapshot',la<5?'ok':la<10?'warn':'bad');
+  setVal('range',Math.round(d.range_cm),'cm');
+  const s=Math.round(d.run_s);setVal('runt',Math.floor(s/60)+':'+String(s%60).padStart(2,'0'),'');
+  $('wmeta').textContent='signal '+d.breath_db.toFixed(1)+' dB · '+(d.breaths||[]).length+' breaths in window';
+  drawWave(d);drawHist(d);drawProf(d);
+}
+(async()=>{
+  render();
+  const timer=setTimeout(()=>{if(!doc)$('pilltxt').textContent='Waiting for data';},10000);
+  const db=await window.claude?.use?.('db');
+  if(!db){clearTimeout(timer);$('pilltxt').textContent='Live data unavailable here';return;}
+  db.doc('live/current').onSnapshot(snap=>{clearTimeout(timer);doc=snap&&snap.exists?snap.data():null;render();},
+    ()=>{clearTimeout(timer);$('pilltxt').textContent='Could not load live data';});
+  setInterval(render,5000);
+})();
+window.addEventListener('resize',()=>render());
+</script>
